@@ -3,8 +3,9 @@
 //! DirectComposition 或 UpdateLayeredWindow。这里改为"自己算好整屏合成结果再整屏显示",
 //! 不依赖窗口透明,行为稳定。
 //! SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) 让桌面复制抓不到本窗口,避免回授。
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use windows::core::*;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -21,11 +22,37 @@ pub struct Overlay {
     pub black: ID3D11Texture2D,
     pub w: u32,
     pub h: u32,
+    /// 层级变化事件钩子；安装失败时为 None，运行期退化为纯备用定时器
+    pub zorder_hook: Option<HWINEVENTHOOK>,
 }
 
 const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
 /// 窗口过程里收到 WM_HOTKEY 时记录热键编号,主循环读取后清零
 static PENDING_HOTKEY: AtomicI32 = AtomicI32::new(0);
+/// 最近一次 EVENT_OBJECT_REORDER 的毫秒时间戳，回调只写这个原子量
+static LAST_REORDER_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 层级变化事件回调：只记录时间戳，不调用任何 Win32 API，避免重入。
+/// WINEVENT_OUTOFCONTEXT 表示回调由安装线程的消息队列派发，
+/// 主循环的 Overlay::pump() 每帧泵消息，因此回调和主循环在同一线程执行。
+extern "system" fn reorder_callback(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _idobject: i32,
+    _idchild: i32,
+    _idthread: u32,
+    _dwmtime: u32,
+) {
+    LAST_REORDER_MS.store(now_ms(), Ordering::SeqCst);
+}
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
@@ -133,8 +160,55 @@ impl Overlay {
                 Some(&mut black),
             )?;
 
-            Ok(Self { hwnd, swap, back, black: black.unwrap(), w, h })
+            // 监听全局顶层窗口层级变化。WINEVENT_OUTOFCONTEXT 让回调由本线程消息队列派发，
+            // WINEVENT_SKIPOWNPROCESS 跳过本进程自己重申置顶产生的事件，避免自激循环。
+            let zorder_hook = SetWinEventHook(
+                EVENT_OBJECT_REORDER,
+                EVENT_OBJECT_REORDER,
+                None,
+                Some(reorder_callback),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+            let zorder_hook = if zorder_hook.is_invalid() { None } else { Some(zorder_hook) };
+
+            Ok(Self { hwnd, swap, back, black: black.unwrap(), w, h, zorder_hook })
         }
+    }
+
+    /// 重申置顶：只改 z-order，不改位置、尺寸，也不抢键盘焦点。
+    pub fn reassert_topmost(&self) -> Result<()> {
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        }
+    }
+
+    /// 读出最近一次层级变化事件的毫秒时间戳；返回 0 表示尚未收到事件。
+    pub fn last_reorder_ms() -> u64 {
+        LAST_REORDER_MS.load(Ordering::SeqCst)
+    }
+
+    /// 卸载层级变化事件钩子。重复调用安全。
+    pub fn uninstall_zorder_hook(&mut self) {
+        if let Some(hook) = self.zorder_hook.take() {
+            unsafe {
+                let _ = UnhookWinEvent(hook);
+            }
+        }
+    }
+
+    /// 供启动与热重载日志读取当前毫秒时间。
+    pub fn now_ms() -> u64 {
+        now_ms()
     }
 
     /// 把计算结果拷到后备缓冲并呈现。

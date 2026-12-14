@@ -139,7 +139,7 @@ fn run() -> Result<()> {
 
         let factory2 = factory.cast::<IDXGIFactory2>()?;
         let title_buf = "Pingfeng\0".encode_utf16().collect::<Vec<u16>>();
-        let overlay = Overlay::new(&device, &factory2, x, y, w, h, PCWSTR(title_buf.as_ptr()))?;
+        let mut overlay = Overlay::new(&device, &factory2, x, y, w, h, PCWSTR(title_buf.as_ptr()))?;
         crate::logln!("[init] overlay ok");
 
         let protector = Protector::new(device.clone(), context.clone(), w, h)?;
@@ -149,7 +149,7 @@ fn run() -> Result<()> {
         crate::logln!("[init] 抓屏就绪");
         // 特效配置（config.toml，只存开关与参数）
         let cfg_path = config::config_path();
-        let (cfg, cfg_warnings) = config::load_or_create(&cfg_path);
+        let (mut cfg, cfg_warnings) = config::load_or_create(&cfg_path);
         for w2 in &cfg_warnings {
             crate::logln!("[config] {w2}");
         }
@@ -165,6 +165,12 @@ fn run() -> Result<()> {
         crate::logln!("[init] flags={} sigma={} grid={} pix={} brightness={} ({}%) 配置 {}",
             params.flags, params.sigma, params.grid, params.pix_size,
             params.alpha, (params.alpha * 100.0) as u32, cfg_path.display());
+        crate::logln!("[zorder] enabled={} coalesce_ms={} fallback_interval_ms={} hook={}",
+            cfg.zorder.enabled, cfg.zorder.coalesce_ms, cfg.zorder.fallback_interval_ms,
+            if overlay.zorder_hook.is_some() { "installed" } else { "failed" });
+        if overlay.zorder_hook.is_none() {
+            crate::logln!("[zorder] 警告：层级变化事件钩子安装失败，退化为仅备用定时器模式");
+        }
 
         const TOGGLE_KEYS: [u32; 8] = [0x46, 0x44, 0x42, 0x47, 0x4C, 0x4D, 0x54, 0x59]; // F 优先，退 D
         const DIM_KEYS: [u32; 8] = [0x42, 0x47, 0x4C, 0x4D, 0x54, 0x59, 0x55, 0x49];
@@ -196,6 +202,10 @@ fn run() -> Result<()> {
         let mut shown: u64 = 0;
         let mut dim_alpha_applied: Option<u8> = None;
         let start = Instant::now();
+        // 置顶重申状态：首次进入循环立即执行一次
+        let mut last_zorder_reassert_ms = 0u64;
+        let mut last_reorder_seen_ms = 0u64;
+        let mut zorder_first = true;
 
         loop {
             if !Overlay::pump() {
@@ -247,11 +257,45 @@ fn run() -> Result<()> {
                             new_params.flags, new_params.sigma, new_params.grid, new_params.pix_size, new_params.alpha);
                     }
                     params = new_params;
+                    if new_cfg.zorder.enabled != cfg.zorder.enabled
+                        || new_cfg.zorder.coalesce_ms != cfg.zorder.coalesce_ms
+                        || new_cfg.zorder.fallback_interval_ms != cfg.zorder.fallback_interval_ms
+                    {
+                        crate::logln!("[zorder] 热重载 enabled={} coalesce_ms={} fallback_interval_ms={}",
+                            new_cfg.zorder.enabled, new_cfg.zorder.coalesce_ms, new_cfg.zorder.fallback_interval_ms);
+                    }
+                    cfg = new_cfg;
                 }
             }
             if !enabled.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
+            }
+            // 置顶重申：首次立即执行；层级变化事件经过合并窗口后触发；备用间隔兜底。
+            if cfg.zorder.enabled {
+                let now_ms = Overlay::now_ms();
+                let event_ms = Overlay::last_reorder_ms();
+                let event_ready = event_ms > last_reorder_seen_ms
+                    && now_ms.saturating_sub(event_ms) >= cfg.zorder.coalesce_ms as u64;
+                let fallback_ready = zorder_first
+                    || now_ms.saturating_sub(last_zorder_reassert_ms) >= cfg.zorder.fallback_interval_ms as u64;
+                if event_ready || fallback_ready {
+                    match overlay.reassert_topmost() {
+                        Ok(()) => {
+                            crate::logln!("[zorder] 重申置顶: 事件={} 距上次={}ms 合并={}ms 备用={}ms",
+                                event_ms, now_ms.saturating_sub(last_zorder_reassert_ms),
+                                cfg.zorder.coalesce_ms, cfg.zorder.fallback_interval_ms);
+                            last_zorder_reassert_ms = now_ms;
+                            if event_ready {
+                                last_reorder_seen_ms = event_ms;
+                            }
+                            zorder_first = false;
+                        }
+                        Err(e) => {
+                            crate::logln!("[zorder] 置顶重申失败（继续运行）: {e:?}");
+                        }
+                    }
+                }
             }
             // 只调暗模式：不抓屏，用半透明黑层。抓屏会把覆盖层自己抓进去形成回授，20 FPS 下 1 秒内衰减到全黑。
             if params.flags == 0 {
@@ -332,6 +376,7 @@ fn run() -> Result<()> {
             }
         }
 
+        overlay.uninstall_zorder_hook();
         Overlay::unregister_hotkey(overlay.hwnd, HOT_TOGGLE);
         Overlay::unregister_hotkey(overlay.hwnd, HOT_DIM);
         Overlay::unregister_hotkey(overlay.hwnd, HOT_EXIT);

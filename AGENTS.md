@@ -1,6 +1,6 @@
 # Pingfeng 项目规范（AGENTS.md）
 
-版本：v0.1（2026-12-08）
+版本：v0.2（2026-12-14，补充置顶重申相关约定）
 适用范围：eye-shield/native（Pingfeng 屏幕防窥滤镜引擎）
 
 ## 一、不要硬编码规范
@@ -28,6 +28,8 @@
 | 日志轮转阈值 2MB | logf.rs:25 | config.toml [log] max_size_mb |
 
 可以保留硬编码的：进程名 pingfeng_native.exe（跟随二进制名）、配置目录名 Pingfeng（结构常量）、窗口类名 PingfengOverlayClass（结构常量）、FPS 日志间隔 30 帧（调试常量）。
+
+置顶重申的三个策略值已经从源码迁移到 config.toml：src/config.rs:82 定义 coalesce_ms 与 fallback_interval_ms，src/main.rs:275-298 从 cfg.zorder 读取，不再写死；实现说明见 docs/置顶重申验证记录-v0.1.md。
 
 ### 1.3 亮度档位解耦（重点修复项）
 
@@ -83,6 +85,7 @@
 - 解析失败时回退默认值并打 warning 日志，不回滚到上一次有效配置（config.rs:130）。
 - 棋盘格依赖模糊目标图：checkerboard.enabled=true 而 blur.enabled=false 时会自动补开 blur（config.rs:141）。
 - 网点与棋盘格互斥，同时开启时棋盘格优先（protect.hlsl 分支顺序）。
+- [zorder] 段改动同样按秒级热重载生效；enabled 为 true 时主循环按 coalesce_ms 合并层级变化事件，并按 fallback_interval_ms 兜底重申置顶（src/main.rs:274-299）。
 
 ## 四、版本管理
 

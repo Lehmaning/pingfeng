@@ -14,6 +14,7 @@ pub struct AppConfig {
     pub blur: BlurCfg,
     pub checkerboard: CheckerboardCfg,
     pub pixel: PixelCfg,
+    pub zorder: ZorderCfg,
 }
 
 impl Default for AppConfig {
@@ -24,6 +25,7 @@ impl Default for AppConfig {
             blur: BlurCfg::default(),
             checkerboard: CheckerboardCfg::default(),
             pixel: PixelCfg::default(),
+            zorder: ZorderCfg::default(),
         }
     }
 }
@@ -72,6 +74,18 @@ impl Default for PixelCfg {
     fn default() -> Self { Self { enabled: false, size: 2 } }
 }
 
+/// 顶层置顶重申：事件合并窗口与备用定时器间隔，单位毫秒
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ZorderCfg {
+    pub enabled: bool,
+    pub coalesce_ms: u32,
+    pub fallback_interval_ms: u32,
+}
+impl Default for ZorderCfg {
+    fn default() -> Self { Self { enabled: true, coalesce_ms: 100, fallback_interval_ms: 1000 } }
+}
+
 pub fn config_path() -> std::path::PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .unwrap_or_else(|| std::env::temp_dir().into_os_string());
@@ -107,7 +121,11 @@ pub fn default_toml() -> String {
     s.push_str(&format!("enabled = {}", d.pixel.enabled));
     s.push_str("\n");
     s.push_str(&format!("size = {}", d.pixel.size));
-    s.push_str("\n");
+    s.push_str("\n\n");
+    s.push_str("[zorder]\n");
+    s.push_str(&format!("enabled = {}\n", d.zorder.enabled));
+    s.push_str(&format!("coalesce_ms = {}\n", d.zorder.coalesce_ms));
+    s.push_str(&format!("fallback_interval_ms = {}\n", d.zorder.fallback_interval_ms));
     s
 }
 
@@ -136,6 +154,8 @@ pub fn load_or_create(path: &std::path::Path) -> (AppConfig, Vec<String>) {
     cfg.checkerboard.grid = cfg.checkerboard.grid.clamp(1, 32);
     cfg.pixel.size = cfg.pixel.size.clamp(1, 32);
     cfg.brightness.level = cfg.brightness.level.clamp(0.05, 1.0);
+    cfg.zorder.coalesce_ms = cfg.zorder.coalesce_ms.clamp(0, 60_000);
+    cfg.zorder.fallback_interval_ms = cfg.zorder.fallback_interval_ms.clamp(1, 60_000);
     if cfg.checkerboard.enabled && !cfg.blur.enabled {
         cfg.blur.enabled = true;
         warnings.push("棋盘格依赖模糊，已自动开启 blur.enabled".into());
