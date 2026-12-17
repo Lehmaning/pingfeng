@@ -1,0 +1,158 @@
+name: Release
+
+# Design decision D1 (openspec change add-release-scoop-distribution):
+# release on a v* tag push, or manually via workflow_dispatch with a tag input.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish, e.g. v0.6.3 (must match the Cargo.toml version)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      # Tag push: checks out the tagged commit. workflow_dispatch: checks out
+      # the dispatched branch (master); the release step then creates the tag
+      # there with `gh release create --target master`.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $tag = "$($env:INPUT_TAG)".Trim()
+          } else {
+            $tag = $env:GIT_REF -replace '^refs/tags/', ''
+          }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-]+)?$') {
+            Write-Host "ERROR: '$tag' is not a release tag of the form vMAJOR.MINOR.PATCH."
+            exit 1
+          }
+          $version = $tag.Substring(1)
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $tag (version $version)"
+
+      # D2: GitHub-hosted Windows runner, stable toolchain, cached dependencies.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      # D3: fail before building when the tag and Cargo.toml disagree.
+      - name: Check version consistency
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: ./scripts/check-version.ps1 -Version $env:VERSION
+
+      - name: Build release binaries
+        run: cargo build --release --bins
+
+      - name: Package release zip
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: ./scripts/release-pack.ps1 -Version $env:VERSION
+
+      # D4: reuse the shader package shipped with the previous release; a
+      # failed download fails the workflow instead of shipping a release
+      # without shaders.
+      - name: Fetch shader package from previous release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path dist\shaders-src | Out-Null
+          & gh release download --pattern 'pingfeng-shaders-*.zip' --dir dist\shaders-src
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host 'ERROR: gh release download failed. The previous release must carry a pingfeng-shaders-*.zip asset (design decision D4).'
+            exit 1
+          }
+          $shaderZip = Get-ChildItem -Path dist\shaders-src -Filter 'pingfeng-shaders-*.zip' | Select-Object -First 1
+          if (-not $shaderZip) {
+            Write-Host 'ERROR: no pingfeng-shaders-*.zip asset found in the latest release.'
+            exit 1
+          }
+          Move-Item -Path $shaderZip.FullName -Destination "dist\pingfeng-shaders-$($env:VERSION).zip" -Force
+          Write-Host "Shader package: $($shaderZip.Name) -> dist\pingfeng-shaders-$($env:VERSION).zip"
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $appZip = "dist\pingfeng-$($env:VERSION).zip"
+          $shaderZip = "dist\pingfeng-shaders-$($env:VERSION).zip"
+          $notes = @(
+            "Pingfeng v$($env:VERSION)",
+            '',
+            'Assets:',
+            "- ``pingfeng-$($env:VERSION).zip``: pingfeng_native.exe, pingfeng_service.exe, install-service.ps1, README.md, LICENSE",
+            "- ``pingfeng-shaders-$($env:VERSION).zip``: shader package"
+          ) -join "`n"
+          & gh release view $env:TAG --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            # Re-run after a partial failure: the release exists, refresh its assets.
+            Write-Host "Release $env:TAG already exists; re-uploading assets."
+            & gh release upload $env:TAG $appZip $shaderZip --clobber
+          } else {
+            $ghArgs = @(
+              'release', 'create', $env:TAG, $appZip, $shaderZip,
+              '--title', "Pingfeng v$($env:VERSION)",
+              '--notes', $notes
+            )
+            if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+              # D1: manual dispatch creates the tag at the tip of master.
+              $ghArgs += @('--target', 'master')
+            }
+            & gh @ghArgs
+          }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host 'ERROR: gh release create/upload failed.'
+            exit $LASTEXITCODE
+          }
+
+      # D5: the Scoop manifest lives in bucket/ of this repo; the SHA-256,
+      # version and url update is committed and pushed back to master with
+      # the GITHUB_TOKEN contents permission.
+      - name: Update Scoop manifest
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          & git remote set-url origin "https://x-access-token:$($env:GITHUB_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/update-scoop-manifest.ps1 -Version $env:VERSION -Push
+          exit $LASTEXITCODE

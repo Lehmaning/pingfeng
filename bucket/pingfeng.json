@@ -1,0 +1,32 @@
+{
+    "version": "0.6.2",
+    "description": "Pingfeng: Windows screen dimming and eye-shield engine",
+    "homepage": "https://github.com/Lehmaning/pingfeng",
+    "license": "Apache-2.0",
+    "bin": [
+        [
+            "pingfeng_native.exe",
+            "pingfeng"
+        ],
+        [
+            "pingfeng_service.exe",
+            "pingfeng-service"
+        ]
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip",
+            "hash": ""
+        }
+    },
+    "depends": [],
+    "checkver": {
+        "github": "https://github.com/Lehmaning/pingfeng"
+    },
+    "autoupdate": {
+        "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip",
+        "hash": {
+            "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip"
+        }
+    }
+}

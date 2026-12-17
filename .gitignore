@@ -7,3 +7,6 @@
 # The anti-shoulder-surfing filter shader is distributed through GitHub Releases, not the repository.
 shaders/protect.hlsl
 shaders/precompiled/
+
+# Release packaging output (created by scripts/release-pack.ps1 and the release workflow).
+/dist/

@@ -58,6 +58,57 @@ powershell -Verb RunAs -File install-service.ps1
 
 The install script lives in the deployment directory and requires elevated (Administrator) privileges.
 
+## Service CLI
+
+`pingfeng-service.exe` controls the Windows service from a terminal. The binary is a Windows-subsystem program, so its subcommands do not print to the console. Each subcommand writes its result to the Windows Application event log under the source `PingfengSvc` and returns an exit code. Treat `$LASTEXITCODE` together with the event log entry as the authoritative result.
+
+```powershell
+pingfeng-service.exe --install
+pingfeng-service.exe --uninstall
+pingfeng-service.exe --status
+pingfeng-service.exe --console
+```
+
+- `--install` registers or updates the service using the binary's own path, then starts it. It requires elevated (Administrator) privileges.
+- `--uninstall` stops and removes the service.
+- `--status` reports the service state, the registered image path, and whether the overlay binary is present.
+- `--console` runs the supervision loop in the foreground for debugging.
+
+These subcommands match the dispatch in `src/service.rs:328-345`. A nonzero `$LASTEXITCODE` means the operation failed, and the `PingfengSvc` event entry explains why. To read recent entries:
+
+```powershell
+Get-WinEvent -LogName Application -Source PingfengSvc -MaxEvents 20
+```
+
+## for AI agents
+
+Install Pingfeng from Scoop in one shot:
+
+```powershell
+scoop bucket add pingfeng https://github.com/Lehmaning/pingfeng.git
+scoop install pingfeng
+```
+
+`scoop install` puts two commands on `PATH`: `pingfeng` for the overlay and `pingfeng-service` for the service wrapper. Scoop itself runs without elevation, so register the service in a separate elevated terminal:
+
+```powershell
+pingfeng-service.exe --install
+```
+
+Verify the result through the service status and the event log. A zero exit code from `--status` together with a matching `PingfengSvc` entry means the service registered and started:
+
+```powershell
+pingfeng-service.exe --status
+Get-WinEvent -LogName Application -Source PingfengSvc
+```
+
+To roll back, remove the service first and then move to the previous package version:
+
+```powershell
+pingfeng-service.exe --uninstall
+scoop update pingfeng
+```
+
 ## Configuration
 
 Runtime configuration lives at `%LOCALAPPDATA%\Pingfeng\config.toml`. The overlay polls the file every second and hot-reloads on change without a restart.
