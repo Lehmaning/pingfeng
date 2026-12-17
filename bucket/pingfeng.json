@@ -1,32 +1,32 @@
 {
-    "version": "0.6.3",
-    "description": "Pingfeng: Windows screen dimming and eye-shield engine",
-    "homepage": "https://github.com/Lehmaning/pingfeng",
-    "license": "Apache-2.0",
-    "bin": [
-        [
-            "pingfeng_native.exe",
-            "pingfeng"
-        ],
-        [
-            "pingfeng_service.exe",
-            "pingfeng-service"
-        ]
+  "description": "Pingfeng: Windows screen dimming and eye-shield engine",
+  "homepage": "https://github.com/Lehmaning/pingfeng",
+  "license": "Apache-2.0",
+  "bin": [
+    [
+      "pingfeng_native.exe",
+      "pingfeng"
     ],
-    "architecture": {
-        "64bit": {
-            "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip",
-            "hash": ""
-        }
-    },
-    "depends": [],
-    "checkver": {
-        "github": "https://github.com/Lehmaning/pingfeng"
-    },
-    "autoupdate": {
-        "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip",
-        "hash": {
-            "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip"
-        }
+    [
+      "pingfeng_service.exe",
+      "pingfeng-service"
+    ]
+  ],
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Lehmaning/pingfeng/releases/download/v0.6.3/pingfeng-0.6.3.zip",
+      "hash": "3E8F500E2B626CAB1349194FA68843989A2B1055B3089C222E5249C8EFA33C30"
     }
+  },
+  "depends": [],
+  "checkver": {
+    "github": "https://github.com/Lehmaning/pingfeng"
+  },
+  "autoupdate": {
+    "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip",
+    "hash": {
+      "url": "https://github.com/Lehmaning/pingfeng/releases/download/v$version/pingfeng-$version.zip"
+    }
+  },
+  "version": "0.6.3"
 }
