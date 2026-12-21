@@ -12,6 +12,11 @@ on:
         description: 'Release tag to publish, e.g. v0.6.3 (must match the Cargo.toml version)'
         required: true
         type: string
+      prerelease:
+        description: 'Publish as a pre-release (test build): marks the release as pre-release and skips the Scoop manifest update'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -109,6 +114,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
+          PRERELEASE: ${{ github.event.inputs.prerelease }}
         run: |
           $ErrorActionPreference = 'Continue'
           $appZip = "dist\pingfeng-$($env:VERSION).zip"
@@ -135,6 +141,10 @@ jobs:
               # D1: manual dispatch creates the tag at the tip of master.
               $ghArgs += @('--target', 'master')
             }
+            if ($env:PRERELEASE -eq 'true') {
+              # Test build: publish as a pre-release so Scoop users are not offered it.
+              $ghArgs += '--prerelease'
+            }
             & gh @ghArgs
           }
           if ($LASTEXITCODE -ne 0) {
@@ -144,8 +154,10 @@ jobs:
 
       # D5: the Scoop manifest lives in bucket/ of this repo; the SHA-256,
       # version and url update is committed and pushed back to master with
-      # the GITHUB_TOKEN contents permission.
+      # the GITHUB_TOKEN contents permission. Pre-release (test) builds skip
+      # this step so the bucket keeps pointing at the last stable release.
       - name: Update Scoop manifest
+        if: github.event.inputs.prerelease != 'true'
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
