@@ -430,6 +430,8 @@ fn service_main(_args: Vec<OsString>) {
         }
     };
     let mut last_launch_failure: Option<Instant> = None;
+    // 本服务实例拉起的覆盖层进程号；只信任这个进程，其他同名残留进程一律清掉后重拉。
+    let mut owned_pid: Option<u32> = None;
     while !STOP.load(Ordering::SeqCst) {
         if !overlay_exe.exists() {
             let due = last_missing.is_none_or(|t| t.elapsed() >= EVENT_REPEAT_INTERVAL);
@@ -445,29 +447,45 @@ fn service_main(_args: Vec<OsString>) {
             last_missing = None;
         }
         match unsafe { overlay_pids() } {
-            Ok(pids) if pids.is_empty() => match unsafe { launch_overlay_in_session(job) } {
-                Ok(pid) => {
-                    log_event(
-                        EVENTLOG_INFORMATION_TYPE,
-                        EVT_OVERLAY_LAUNCHED,
-                        &format!("已在用户会话中拉起覆盖层，进程号 {pid}"),
-                    );
-                    last_launch_failure = None;
-                }
-                Err(e) => {
-                    let due = last_launch_failure.is_none_or(|t| t.elapsed() >= EVENT_REPEAT_INTERVAL);
-                    if due {
-                        log_event(
-                            EVENTLOG_ERROR_TYPE,
-                            EVT_OVERLAY_LAUNCH_FAILED,
-                            &format!("拉起覆盖层失败：{e:?}（没有已登录的交互用户时会这样）"),
-                        );
-                        last_launch_failure = Some(Instant::now());
+            Ok(pids) => {
+                // 清理不属于本实例的同名进程（上一次服务实例或手工启动留下的）
+                for pid in pids {
+                    if Some(pid) != owned_pid {
+                        unsafe { terminate_pid(pid) };
                     }
                 }
-            },
-            Ok(_) => {
-                last_launch_failure = None;
+                let alive = owned_pid.is_some_and(|p| unsafe { process_alive(p) });
+                if !alive {
+                    owned_pid = None;
+                    unsafe { wait_overlay_gone(Duration::from_secs(1)) };
+                    if STOP.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match unsafe { launch_overlay_in_session(job) } {
+                        Ok(pid) => {
+                            log_event(
+                                EVENTLOG_INFORMATION_TYPE,
+                                EVT_OVERLAY_LAUNCHED,
+                                &format!("已在用户会话中拉起覆盖层，进程号 {pid}"),
+                            );
+                            owned_pid = Some(pid);
+                            last_launch_failure = None;
+                        }
+                        Err(e) => {
+                            let due = last_launch_failure.is_none_or(|t| t.elapsed() >= EVENT_REPEAT_INTERVAL);
+                            if due {
+                                log_event(
+                                    EVENTLOG_ERROR_TYPE,
+                                    EVT_OVERLAY_LAUNCH_FAILED,
+                                    &format!("拉起覆盖层失败：{e:?}（没有已登录的交互用户时会这样）"),
+                                );
+                                last_launch_failure = Some(Instant::now());
+                            }
+                        }
+                    }
+                } else {
+                    last_launch_failure = None;
+                }
             }
             Err(e) => {
                 let due = last_launch_failure.is_none_or(|t| t.elapsed() >= EVENT_REPEAT_INTERVAL);
@@ -481,18 +499,35 @@ fn service_main(_args: Vec<OsString>) {
                 }
             }
         }
-        std::thread::sleep(SUPERVISE_INTERVAL);
+        sleep_interruptible(SUPERVISE_INTERVAL);
     }
-    // 服务停止：显式杀掉 Job Object 里的覆盖层，再关句柄。
+    // 服务停止：显式杀掉 Job Object 里的覆盖层，再关句柄；等残留进程真正退出后才报告停止。
     let _ = unsafe { TerminateJobObject(job, 1) };
     let _ = unsafe { CloseHandle(job) };
-    let _ = handler.set_service_status(make_status(ServiceState::Stopped));
     if let Ok(pids) = unsafe { overlay_pids() } {
         for pid in pids {
             unsafe { terminate_pid(pid) };
         }
     }
+    unsafe { wait_overlay_gone(Duration::from_secs(2)) };
+    let _ = handler.set_service_status(make_status(ServiceState::Stopped));
     log_event(EVENTLOG_INFORMATION_TYPE, EVT_SERVICE_STOPPED, "服务已停止");
+}
+
+/// 可被停止信号打断的等待：按最长 100 毫秒切片检查 STOP。
+fn sleep_interruptible(total: Duration) {
+    const SLICE: Duration = Duration::from_millis(100);
+    let deadline = Instant::now() + total;
+    loop {
+        if STOP.load(Ordering::SeqCst) {
+            return;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        std::thread::sleep(SLICE.min(deadline - now));
+    }
 }
 
 /// 创建并配置 Job Object（KILL_ON_JOB_CLOSE）。
@@ -538,6 +573,35 @@ unsafe fn terminate_pid(pid: u32) {
     if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
         let _ = TerminateProcess(h, 1);
         let _ = CloseHandle(h);
+    }
+}
+
+/// 进程是否仍在运行：打开查询权限句柄并判断退出码是否为 STILL_ACTIVE。
+unsafe fn process_alive(pid: u32) -> bool {
+    match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+        Ok(h) => {
+            let mut code = 0u32;
+            let alive = GetExitCodeProcess(h, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+            let _ = CloseHandle(h);
+            alive
+        }
+        Err(_) => false,
+    }
+}
+
+/// 等待所有 pingfeng_native.exe 退出：每 50 毫秒枚举一次，为空或超时返回。
+unsafe fn wait_overlay_gone(timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match overlay_pids() {
+            Ok(pids) if pids.is_empty() => return,
+            Ok(_) => {}
+            Err(_) => return,
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
