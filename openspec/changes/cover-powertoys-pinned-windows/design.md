@@ -100,7 +100,7 @@ v0.1 设计选择纯周期重申。用户在规划阶段提出“只在有东西
 
 ## 实现要点（2026-12-14 调研补充，基于 windows crate 0.62.2 本地源码）
 
-以下结论来自本机 C:\Users\jaggar\AppData\Local\scoop\persist\rustup\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\UI，与网络文档交叉核对，apply 阶段按此实现。
+以下结论来自本机 （本机 cargo 注册表），与网络文档交叉核对，apply 阶段按此实现。
 
 ### API 精确位置与签名
 
