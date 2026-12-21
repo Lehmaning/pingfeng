@@ -28,7 +28,7 @@
 
 可以保留硬编码的：进程名 pingfeng_native.exe（跟随二进制名）、配置目录名 Pingfeng（结构常量）、窗口类名 PingfengOverlayClass（结构常量）、FPS 日志间隔 30 帧（调试常量）。
 
-置顶重申的三个策略值已经从源码迁移到 config.toml：src/config.rs:82 定义 coalesce_ms 与 fallback_interval_ms，src/main.rs:275-298 从 cfg.zorder 读取，不再写死；实现说明见 docs/置顶重申验证记录-v0.1.md。
+置顶重申的三个策略值已经从源码迁移到 config.toml：src/config.rs:82 定义 coalesce_ms 与 fallback_interval_ms，src/main.rs:275-298 从 cfg.zorder 读取，不再写死。
 
 ### 1.3 调暗实现（unified-dim-shader 变更后的现状）
 
