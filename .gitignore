@@ -16,3 +16,6 @@ shaders/precompiled/
 
 # Internal research notes: kept local, they may quote internal documents and hosts.
 docs/*-research-*.md
+
+# Scratch workspace for temporary diffs and one-off scripts.
+.tmp-run/
