@@ -1,5 +1,5 @@
-﻿# install-service.ps1 - 安装、卸载、查询 PingfengSvc 服务。
-# 版本 v0.7.0（2026-12-12）
+# install-service.ps1 - 安装、卸载、查询 PingfengSvc 服务。
+# 版本 v0.7.1（2026-12-21，修正管理员角色枚举名拼写）
 #
 # 用法（需要管理员权限，普通窗口可用 gsudo 提权）：
 #   gsudo pwsh -NoProfile -File .\install-service.ps1            安装或更新并启动服务
