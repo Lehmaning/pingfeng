@@ -10,3 +10,9 @@ shaders/precompiled/
 
 # Release packaging output (created by scripts/release-pack.ps1 and the release workflow).
 /dist/
+
+# Deepwork orchestrator state (resume index, not a process document workspace).
+.slim/deepwork/
+
+# Internal research notes: kept local, they may quote internal documents and hosts.
+docs/*-research-*.md
