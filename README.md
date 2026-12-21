@@ -22,7 +22,7 @@ Early-stage and experimental. Verified on Windows 11 only.
 
 | Filter | Effect |
 |---|---|
-| Brightness | Multiply the captured frame by a level between 0.05 and 1.0. |
+| Brightness | Continuous dimming: multiply the captured frame by a level between 0.05 and 1.0, with an optional linear fade (transition) between levels. The hotkey cycles through a configurable `levels` array. |
 | Blur | Separable Gaussian blur with a configurable sigma. |
 | Checkerboard | Alternating checkerboard cells with configurable grid size. |
 | Pixel | Ordered dithering with a configurable block size. |
@@ -117,6 +117,11 @@ Runtime configuration lives at `%LOCALAPPDATA%\Pingfeng\config.toml`. The overla
 [brightness]
 enabled = true
 level = 0.66
+levels = [1.0, 0.66, 0.33]
+transition_ms = 200
+
+[shader]
+name = "dim"
 
 [blur]
 enabled = false
@@ -134,7 +139,7 @@ size = 2
 ## Hotkeys
 
 - `Ctrl+Alt+F` — toggle all filters on or off.
-- `Ctrl+Alt+B` — cycle brightness presets.
+- `Ctrl+Alt+B` — cycle to the next level in the `levels` array under `[brightness]` (default `[1.0, 0.66, 0.33]`), fading over `transition_ms` milliseconds.
 - `Ctrl+Alt+Q` — exit the overlay.
 
 ## Logging
@@ -155,7 +160,7 @@ This filter is off by default. Enable the `checkerboard` and `blur` filters in t
 
 The `checkerboard` filter implements the pattern described in the Eye-Shield paper, whose algorithm is covered by US Patent 12,792,787 B2, assigned to the University of Michigan. That shader is therefore not kept in this repository. The other filters (brightness, blur, pixel) are built in and always available.
 
-`protect.hlsl` is distributed as an asset of each GitHub Release. The repository carries only the general-purpose `blur.hlsl`.
+`protect.hlsl` is distributed as an asset of each GitHub Release. The public repository carries the open-source filter shaders: `blur.hlsl` and `dim.hlsl` (the built-in dimming shader).
 
 To install the filter shader:
 

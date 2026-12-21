@@ -19,7 +19,6 @@
 
 | 硬编码值 | 位置 | 应迁移到 |
 |---|---|---|
-| 亮度档位 [1.0, 0.66, 0.33] | main.rs:157 dim_levels | config.toml [brightness] levels 数组 |
 | 热键候选键码 | main.rs:169-171 TOGGLE/DIM/EXIT_KEYS | config.toml [hotkeys] |
 | 服务名 PingfengSvc | service.rs:29 | config.toml 或编译期注入 |
 | 帧间隔 16ms | main.rs:293 | config.toml [performance] frame_interval_ms |
@@ -31,13 +30,14 @@
 
 置顶重申的三个策略值已经从源码迁移到 config.toml：src/config.rs:82 定义 coalesce_ms 与 fallback_interval_ms，src/main.rs:275-298 从 cfg.zorder 读取，不再写死；实现说明见 docs/置顶重申验证记录-v0.1.md。
 
-### 1.3 亮度档位解耦（重点修复项）
+### 1.3 调暗实现（unified-dim-shader 变更后的现状）
 
-当前 config 里的 brightness.level 会被 main.rs:159-164 "吸附"到写死的三档（1.0/0.66/0.33），导致配置值实际失效。修复方向：
+引擎是通用着色器运行器：每帧固定执行抓屏、绑定当前着色器与 cbuffer、Dispatch、呈现，调暗不再是引擎里的专用分支，由 [shader].name 选中的着色器承担。默认着色器 dim 是开源着色器 shaders/dim.hlsl，只做亮度缩放（输出 float4(saturate(img.rgb * g_alpha), 1.0)），不含防窥算法。
 
-- brightness.level 改为连续值（0.05–1.0），直接使用，不再吸附到档位。
-- 热键 Ctrl+Alt+B 循环改为步进可配置的 levels 数组（如 [1.0, 0.66, 0.33]），数组放进 config.toml。
-- 调暗实现统一成一条路径：当前 flags=0 走窗口透明层（set_alpha + present_black），flags≠0 走着色器烘焙（outp*alpha+gamma），是两套机制，应合并。
+- brightness.level 是连续值（0.05–1.0，越界 clamp），直接生效，不再吸附到档位；写死的 dim_levels 数组与吸附逻辑已删除。
+- 热键 Ctrl+Alt+B 按 config.toml [brightness] levels 数组（默认 [1.0, 0.66, 0.33]）循环切换目标档位。
+- 渐变在 CPU 侧完成：主循环按真实经过时间在 transition_ms 内把当前亮度从起始值线性推进到目标值（src/main.rs:241-251），transition_ms=0 时下一帧即达目标；着色器只接收每帧的亮度系数 g_alpha。
+- 着色器加载失败时回退黑层调暗（分层透明度加纯黑层，禁止抓屏）并记录警告，不阻塞启动；调暗仍生效，保护滤镜不可用。
 
 ### 1.4 路径规范
 
@@ -74,7 +74,7 @@
 
 - **引擎源码**（Rust，含调度与资源管理）：MIT 开源，进公开仓库。
 - **算法资产**（protect.hlsl 及其 DXBC）：不进公开仓库，经 GitHub Release 单独分发，不公开源码。
-- **通用滤镜**（blur.hlsl）：MIT 开源，进公开仓库。
+- **通用滤镜**（blur.hlsl、dim.hlsl）：MIT 开源，进公开仓库。dim.hlsl 是默认调暗着色器，随 unified-dim-shader 变更新增。
 - 合规依据：US 12,792,787 B2（密歇根大学）权利要求覆盖 protect 算法本体，35 USC 271(a) 下公开分发即侵权；引擎代码不被专利覆盖。
 - 设计文档：docs/eye-shield-通用引擎架构设计-v0.2.md:18 定稿。
 - 当前状态：git ls-files shaders/ 只跟踪 blur.hlsl；protect.hlsl 被 .gitignore 挡住，磁盘存在但不在仓库。
